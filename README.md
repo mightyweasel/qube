@@ -21,6 +21,7 @@ Open [index.html](index.html) directly in a modern browser. No server, packages,
 - **VERTICES** and **EDGES** independently show or hide those layers. Hiding them does not disable picking or rotation; the settings apply to all shapes.
 - The blue drag marker snaps to nearby vertices or follows a picked surface point.
 - When enabled, idle rotation pauses during dragging and momentum, then resumes after 1.2 seconds. Automatic rotation and momentum respect the browser's reduced-motion preference.
+- When the view is still, rendering waits for a change instead of continuously redrawing. Manual interactions and controls remain responsive.
 
 ### Klein bottle
 
@@ -57,4 +58,4 @@ Existing XYZ geometry objects continue to use `{ vertices, edges, faces }`. The 
 
 Open [tests/geometry.html](tests/geometry.html) directly in a browser. The dependency-free tests cover Klein mesh closure/non-orientability, smooth parameter identifications and sampled Jacobian rank, hypercube topology, independent and combined 4D rotations, projection validation, and ray-verified surface ordering in both 3D projection modes.
 
-Open [tests/momentum.html](tests/momentum.html) to check display controls, shape information, 3D projection and picking, control-panel dismissal, automatic rotation, drag momentum, friction, cancellation, reduced motion, and frame-rate-independent damping.
+Open [tests/momentum.html](tests/momentum.html) to check on-demand rendering, display controls, shape information, 3D projection and picking, control-panel dismissal, automatic rotation, drag momentum, friction, cancellation, reduced motion, and frame-rate-independent damping.

@@ -59,6 +59,40 @@ let orthographicView = false;
 let zoomPercent = 100;
 let resumeRotationAt = 0;
 let lastFrameTime = null;
+let frameRequest = null;
+let resumeTimer = null;
+let pixelRatioQuery = null;
+
+function requestFrame() {
+  if (!document.hidden && frameRequest === null) {
+    frameRequest = requestAnimationFrame((timestamp) => {
+      frameRequest = null;
+      animate(timestamp);
+    });
+  }
+}
+
+function scheduleAnimation() {
+  if (resumeTimer !== null) {
+    clearTimeout(resumeTimer);
+    resumeTimer = null;
+  }
+  if (document.hidden || activePointer !== null || reducedMotion.matches) return;
+  if (Math.hypot(angularVelocity.x, angularVelocity.y, angularVelocity.z) > 0) {
+    requestFrame();
+  } else if (autoRotationEnabled) {
+    // Wake once after the idle delay instead of rendering unchanged frames.
+    const delay = resumeRotationAt - performance.now();
+    if (delay > 0) {
+      resumeTimer = setTimeout(() => {
+        resumeTimer = null;
+        requestFrame();
+      }, delay);
+    } else {
+      requestFrame();
+    }
+  }
+}
 
 function pauseIdleRotation() {
   resumeRotationAt = performance.now() + idleResumeDelay;
@@ -142,6 +176,7 @@ function initialize4DControls() {
       else activePlanes4D.delete(plane);
       stopMomentum();
       pauseIdleRotation();
+      requestFrame();
     });
     slider.addEventListener("input", () => {
       angles4D[plane] = Number(slider.value) * Math.PI / 180;
@@ -149,6 +184,7 @@ function initialize4DControls() {
       update4DControls();
       stopMomentum();
       pauseIdleRotation();
+      requestFrame();
     });
   }
   fourDDistance.addEventListener("input", () => {
@@ -157,6 +193,7 @@ function initialize4DControls() {
     if (activePointer !== null) activePointer.anchor = null;
     stopMomentum();
     pauseIdleRotation();
+    requestFrame();
   });
   update4DControls();
 }
@@ -362,10 +399,17 @@ function resizeCanvas() {
   const bounds = canvas.getBoundingClientRect();
   canvasWidth = bounds.width;
   canvasHeight = bounds.height;
-  pixelRatio = window.devicePixelRatio || 1;
+  const nextPixelRatio = window.devicePixelRatio || 1;
+  if (nextPixelRatio !== pixelRatio) {
+    if (pixelRatioQuery) pixelRatioQuery.removeEventListener("change", resizeCanvas);
+    pixelRatio = nextPixelRatio;
+    pixelRatioQuery = window.matchMedia(`(resolution: ${pixelRatio}dppx)`);
+    pixelRatioQuery.addEventListener("change", resizeCanvas);
+  }
   canvas.width = Math.round(canvasWidth * pixelRatio);
   canvas.height = Math.round(canvasHeight * pixelRatio);
   context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+  requestFrame();
 }
 
 function handlePointerInteractions() {
@@ -394,6 +438,7 @@ function handlePointerInteractions() {
       anchor: pickAnchor(getRenderGeometry(currentGeometry), event.clientX - bounds.left, event.clientY - bounds.top)
     };
     canvas.setPointerCapture(event.pointerId);
+    requestFrame();
   });
 
   canvas.addEventListener("pointermove", (event) => {
@@ -428,6 +473,7 @@ function handlePointerInteractions() {
     activePointer.x = event.clientX;
     activePointer.y = event.clientY;
     activePointer.lastEventTime = now;
+    requestFrame();
   });
 
   function endInteraction(event, allowMomentum) {
@@ -449,6 +495,7 @@ function handlePointerInteractions() {
       }
       activePointer = null;
       pauseIdleRotation();
+      requestFrame();
     }
   }
 
@@ -470,6 +517,7 @@ function handlePointerInteractions() {
     event.preventDefault();
     stopMomentum();
     pauseIdleRotation();
+    requestFrame();
   });
 
   rollButton.addEventListener("click", () => {
@@ -477,10 +525,12 @@ function handlePointerInteractions() {
     rollButton.setAttribute("aria-pressed", String(rollMode));
     stopMomentum();
     pauseIdleRotation();
+    requestFrame();
   });
   surfacesButton.addEventListener("click", () => {
     showSurfaces = !showSurfaces;
     surfacesButton.setAttribute("aria-pressed", String(showSurfaces));
+    requestFrame();
   });
   orthographicButton.addEventListener("click", () => {
     orthographicView = !orthographicView;
@@ -488,6 +538,7 @@ function handlePointerInteractions() {
     orthographicButton.title = `Use ${orthographicView ? "perspective" : "orthographic"} 3D projection`;
     projectionViewLabel.textContent = orthographicView ? "ORTHOGRAPHIC VIEW" : "PERSPECTIVE VIEW";
     if (activePointer !== null) activePointer.anchor = null;
+    requestFrame();
   });
   autoRotateButton.addEventListener("click", () => {
     autoRotationEnabled = !autoRotationEnabled;
@@ -496,6 +547,7 @@ function handlePointerInteractions() {
     autoRotateButton.setAttribute("aria-label", `${action} automatic rotation`);
     autoRotateButton.title = `${action} automatic rotation`;
     if (autoRotationEnabled) resumeRotationAt = performance.now();
+    requestFrame();
   });
   function setZoom(percent) {
     zoomPercent = Math.max(50, Math.min(200, percent));
@@ -503,19 +555,24 @@ function handlePointerInteractions() {
     zoomResetButton.setAttribute("aria-label", `Reset zoom, currently ${zoomPercent}%`);
     zoomOutButton.disabled = zoomPercent === 50;
     zoomInButton.disabled = zoomPercent === 200;
+    requestFrame();
   }
   zoomOutButton.addEventListener("click", () => setZoom(zoomPercent - 25));
   zoomInButton.addEventListener("click", () => setZoom(zoomPercent + 25));
   zoomResetButton.addEventListener("click", () => setZoom(100));
   vertexSizeSelect.addEventListener("change", () => {
     vertexRadius = Number(vertexSizeSelect.value) / 2;
+    requestFrame();
   });
+  verticesCheckbox.addEventListener("change", requestFrame);
+  edgesCheckbox.addEventListener("change", requestFrame);
   frictionSlider.addEventListener("input", () => {
     momentumFriction = Number(frictionSlider.value);
     frictionValue.value = momentumFriction.toFixed(1);
   });
   transparencySlider.addEventListener("input", () => {
     transparencyValue.value = `${transparencySlider.value}%`;
+    requestFrame();
   });
   resetButton.addEventListener("click", () => {
     stopMomentum();
@@ -525,11 +582,13 @@ function handlePointerInteractions() {
       update4DControls();
     }
     pauseIdleRotation();
+    requestFrame();
   });
   shapeSelect.addEventListener("change", () => {
     stopMomentum();
     updateSelectedGeometry();
     pauseIdleRotation();
+    requestFrame();
   });
   kleinResolution.addEventListener("change", () => {
     stopMomentum();
@@ -537,6 +596,7 @@ function handlePointerInteractions() {
     geometries.klein = createKleinBottleGeometry(longitudinal, radial);
     updateSelectedGeometry();
     pauseIdleRotation();
+    requestFrame();
   });
 }
 
@@ -571,7 +631,7 @@ function animate(timestamp) {
   context.clearRect(0, 0, canvasWidth, canvasHeight);
   drawGeometry(getRenderGeometry(currentGeometry));
   drawInteractionMarker();
-  requestAnimationFrame(animate);
+  scheduleAnimation();
 }
 
 function initializeCanvas() {
@@ -580,19 +640,28 @@ function initializeCanvas() {
   updateSelectedGeometry();
   resizeCanvas();
   window.addEventListener("resize", resizeCanvas);
+  reducedMotion.addEventListener("change", () => {
+    lastFrameTime = performance.now();
+    requestFrame();
+  });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
       stopMomentum();
       lastFrameTime = null;
+      if (frameRequest !== null) cancelAnimationFrame(frameRequest);
+      frameRequest = null;
+      if (resumeTimer !== null) clearTimeout(resumeTimer);
+      resumeTimer = null;
     } else {
       pauseIdleRotation();
+      requestFrame();
     }
   });
   if ("ResizeObserver" in window) {
     new ResizeObserver(resizeCanvas).observe(canvas);
   }
   handlePointerInteractions();
-  requestAnimationFrame(animate);
+  requestFrame();
 }
 
 initializeCanvas();
