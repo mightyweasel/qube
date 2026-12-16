@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <title>Qube interaction tests</title>
-  <script>window.matchMedia = () => ({ matches: false });</script>
+  <script>window.matchMedia = () => Object.assign(new EventTarget(), { matches: false });</script>
   <script src="../js/geometry.js" defer></script>
   <script src="../js/dimensions.js" defer></script>
   <script src="../js/surface-order.js" defer></script>

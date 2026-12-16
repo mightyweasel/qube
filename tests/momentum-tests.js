@@ -317,17 +317,18 @@ test("Display controls independently render layers and adjust face transparency"
   try {
     Object.assign(rotation, { x: 0, y: 0, z: 0, w: 1 });
     if (showSurfaces) surfacesButton.click();
-    setChecked(edgesCheckbox, true);
-    setChecked(verticesCheckbox, false);
-    const edges = render().pixels;
     setChecked(edgesCheckbox, false);
     setChecked(verticesCheckbox, true);
     const vertices = render().pixels;
     setChecked(edgesCheckbox, true);
+    setChecked(verticesCheckbox, false);
+    const edges = render().pixels;
+    setChecked(verticesCheckbox, true);
     const both = render().pixels;
     setChecked(edgesCheckbox, false);
     setChecked(verticesCheckbox, false);
-    assert(edges > 0 && vertices > 0 && both > edges && both > vertices, "Visible layers were not rendered independently");
+    assert(edges > 0 && vertices > 0 && both > edges && both > vertices,
+      `Visible layers were not rendered independently: edges=${edges}, vertices=${vertices}, both=${both}`);
     assert(render().pixels === 0, "Hidden layers were still rendered");
     const center = projectVertex({ x: 0, y: -1 / 3, z: 0 });
     assert(pickAnchor(geometry, center.x, center.y) !== null, "Hiding layers disabled picking");
@@ -354,6 +355,170 @@ test("Display controls independently render layers and adjust face transparency"
     setChecked(verticesCheckbox, true);
     setTransparency(60);
     Object.assign(rotation, savedRotation);
+  }
+});
+
+test("Still views render on demand and animation wakes only when needed", () => {
+  const original = {
+    request: window.requestAnimationFrame,
+    cancel: window.cancelAnimationFrame,
+    setTimeout: window.setTimeout,
+    clearTimeout: window.clearTimeout,
+    draw: drawGeometry,
+    auto: autoRotationEnabled,
+    pixelRatio: Object.getOwnPropertyDescriptor(window, "devicePixelRatio"),
+    hidden: Object.getOwnPropertyDescriptor(document, "hidden")
+  };
+  if (frameRequest !== null) cancelAnimationFrame(frameRequest);
+  if (resumeTimer !== null) clearTimeout(resumeTimer);
+  frameRequest = null;
+  resumeTimer = null;
+  let queued = null;
+  let timer = null;
+  let draws = 0;
+  window.requestAnimationFrame = (callback) => {
+    assert(queued === null, "More than one animation frame was queued");
+    queued = callback;
+    return 1;
+  };
+  window.cancelAnimationFrame = () => { queued = null; };
+  window.setTimeout = (callback, delay) => { timer = { callback, delay }; return 1; };
+  window.clearTimeout = () => { timer = null; };
+  drawGeometry = (geometry) => { draws++; original.draw(geometry); };
+  const flush = () => {
+    assert(queued !== null, "A visual change did not request a frame");
+    const callback = queued;
+    queued = null;
+    callback(performance.now());
+  };
+  const changed = (name, action) => {
+    const before = draws;
+    action();
+    flush();
+    assert(draws === before + 1 && queued === null, `${name} did not render once and become idle`);
+  };
+  try {
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
+    autoRotationEnabled = false;
+    activePointer = null;
+    stopMomentum();
+    lastFrameTime = performance.now();
+    requestFrame();
+    requestFrame();
+    flush();
+    assert(draws === 1 && queued === null && timer === null, "Paused view kept rendering");
+
+    changed("Shape change", () => {
+      shapeSelect.value = "cube";
+      shapeSelect.dispatchEvent(new Event("change"));
+    });
+    changed("Surface toggle", () => surfacesButton.click());
+    changed("Edge toggle", () => edgesCheckbox.click());
+    changed("Vertex toggle", () => verticesCheckbox.click());
+    changed("Transparency", () => {
+      transparencySlider.value = "35";
+      transparencySlider.dispatchEvent(new Event("input"));
+    });
+    changed("Vertex size", () => vertexSizeSelect.dispatchEvent(new Event("change")));
+    changed("Zoom", () => zoomInButton.click());
+    changed("Projection", () => orthographicButton.click());
+    changed("Roll mode", () => rollButton.click());
+    changed("Reset", () => resetButton.click());
+    changed("Keyboard rotation", () => canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" })));
+    changed("Resize", () => window.dispatchEvent(new Event("resize")));
+    const oldPixelRatio = window.devicePixelRatio;
+    changed("Pixel ratio change", () => {
+      Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: oldPixelRatio * 2 });
+      pixelRatioQuery.dispatchEvent(new Event("change"));
+    });
+    assert(pixelRatio === oldPixelRatio * 2 && canvas.width === Math.round(canvasWidth * pixelRatio),
+      "Pixel ratio change did not resize the canvas");
+    if (original.pixelRatio) Object.defineProperty(window, "devicePixelRatio", original.pixelRatio);
+    else delete window.devicePixelRatio;
+    changed("Pixel ratio restoration", () => pixelRatioQuery.dispatchEvent(new Event("change")));
+
+    changed("Pointer down", () => pointer("pointerdown", { clientX: 0, clientY: 0 }));
+    changed("Pointer move", () => pointer("pointermove", { clientX: 30, clientY: 20 }));
+    changed("Pointer cancellation", () => pointer("pointercancel"));
+    changed("Tesseract selection", () => {
+      shapeSelect.value = "tesseract";
+      shapeSelect.dispatchEvent(new Event("change"));
+    });
+    changed("4D animation plane", () => document.querySelector('[aria-label="Animate XY plane"]').click());
+    changed("4D angle", () => {
+      const slider = planeControls.get("xy").slider;
+      slider.value = "45";
+      slider.dispatchEvent(new Event("input"));
+    });
+    changed("4D distance", () => {
+      fourDDistance.value = "5";
+      fourDDistance.dispatchEvent(new Event("input"));
+    });
+    changed("Klein selection", () => {
+      shapeSelect.value = "klein";
+      shapeSelect.dispatchEvent(new Event("change"));
+    });
+    changed("Klein resolution", () => {
+      kleinResolution.value = "32,12";
+      kleinResolution.dispatchEvent(new Event("change"));
+    });
+
+    drag();
+    pointer("pointerup");
+    assert(speed() > 0, "Drag did not start momentum");
+    flush();
+    assert(queued !== null, "Momentum did not request another frame");
+    lastFrameTime = performance.now() - 10000;
+    momentumStartedAt = lastFrameTime;
+    flush();
+    assert(speed() === 0 && queued === null && timer === null, "Stopped momentum kept rendering while auto was paused");
+
+    autoRotationEnabled = true;
+    resumeRotationAt = performance.now() + idleResumeDelay;
+    requestFrame();
+    flush();
+    assert(queued === null && timer !== null && timer.delay > 0, "Idle delay kept rendering or did not schedule a wakeup");
+    resumeRotationAt = performance.now() - 1;
+    const wake = timer.callback;
+    timer = null;
+    wake();
+    flush();
+    assert(queued !== null, "Automatic rotation did not resume after the idle delay");
+
+    reducedMotion.matches = true;
+    reducedMotion.dispatchEvent(new Event("change"));
+    flush();
+    assert(queued === null && timer === null, "Reduced motion kept the animation running");
+    reducedMotion.matches = false;
+    reducedMotion.dispatchEvent(new Event("change"));
+    flush();
+    assert(queued !== null, "Automatic rotation did not restart after reduced motion was disabled");
+
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    assert(queued === null && timer === null, "Hidden document retained scheduled animation");
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
+    document.dispatchEvent(new Event("visibilitychange"));
+    flush();
+    assert(queued === null && timer !== null, "Visible document did not schedule the delayed auto-resume");
+  } finally {
+    if (frameRequest !== null) cancelAnimationFrame(frameRequest);
+    if (resumeTimer !== null) clearTimeout(resumeTimer);
+    frameRequest = null;
+    resumeTimer = null;
+    reducedMotion.matches = false;
+    autoRotationEnabled = original.auto;
+    stopMomentum();
+    drawGeometry = original.draw;
+    window.requestAnimationFrame = original.request;
+    window.cancelAnimationFrame = original.cancel;
+    window.setTimeout = original.setTimeout;
+    window.clearTimeout = original.clearTimeout;
+    if (original.pixelRatio) Object.defineProperty(window, "devicePixelRatio", original.pixelRatio);
+    else delete window.devicePixelRatio;
+    if (original.hidden) Object.defineProperty(document, "hidden", original.hidden);
+    else delete document.hidden;
+    requestFrame();
   }
 });
 
