@@ -3,15 +3,29 @@
 const canvas = document.getElementById("cube");
 const context = canvas.getContext("2d");
 const rollButton = document.getElementById("roll-mode");
+const autoRotateButton = document.getElementById("auto-rotate");
 const resetButton = document.getElementById("reset");
 const surfacesButton = document.getElementById("surfaces");
+const orthographicButton = document.getElementById("orthographic");
+const projectionViewLabel = document.getElementById("projection-view-label");
 const zoomInButton = document.getElementById("zoom-in");
 const zoomOutButton = document.getElementById("zoom-out");
 const zoomResetButton = document.getElementById("zoom-reset");
 const shapeSelect = document.getElementById("shape");
+const viewerMenu = document.querySelector(".viewer-menu");
 const geometryCount = document.getElementById("geometry-count");
+const geometryDescription = document.getElementById("geometry-description");
+const verticesCheckbox = document.getElementById("show-vertices");
+const edgesCheckbox = document.getElementById("show-edges");
+const transparencySlider = document.getElementById("surface-transparency");
+const transparencyValue = document.getElementById("surface-transparency-value");
+transparencyValue.value = `${transparencySlider.value}%`;
 const vertexSizeSelect = document.getElementById("vertex-size");
 let vertexRadius = Number(vertexSizeSelect.value) / 2;
+const frictionSlider = document.getElementById("friction");
+const frictionValue = document.getElementById("friction-value");
+let momentumFriction = Number(frictionSlider.value);
+frictionValue.value = momentumFriction.toFixed(1);
 const kleinControls = document.getElementById("klein-controls");
 const kleinResolution = document.getElementById("klein-resolution");
 const fourDControls = document.getElementById("four-d-controls");
@@ -26,6 +40,9 @@ const initialRotation = { x: -0.35, y: 0.55, z: 0 };
 const rotation = { x: 0, y: 0, z: 0, w: 1 };
 const cameraDistance = 5;
 const dragSensitivity = 0.008;
+const velocitySampleWindow = 100;
+const maxMomentumSpeed = 6;
+const minMomentumSpeed = 0.02;
 const idleRotationSpeed = 0.15;
 const idleResumeDelay = 1200;
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -33,14 +50,24 @@ let canvasWidth = 0;
 let canvasHeight = 0;
 let pixelRatio = 0;
 let activePointer = null;
+const angularVelocity = { x: 0, y: 0, z: 0 };
+let momentumStartedAt = 0;
 let rollMode = false;
+let autoRotationEnabled = true;
 let showSurfaces = false;
+let orthographicView = false;
 let zoomPercent = 100;
 let resumeRotationAt = 0;
 let lastFrameTime = null;
 
 function pauseIdleRotation() {
   resumeRotationAt = performance.now() + idleResumeDelay;
+}
+
+function stopMomentum() {
+  angularVelocity.x = 0;
+  angularVelocity.y = 0;
+  angularVelocity.z = 0;
 }
 
 const geometries = {
@@ -52,6 +79,15 @@ const geometries = {
   klein: createKleinBottleGeometry(...kleinResolution.value.split(",").map(Number)),
   tesseract: createTesseractGeometry()
 };
+const geometryDescriptions = {
+  cube: "A regular solid with six square faces.",
+  pyramid: "A square base joined to four triangular faces.",
+  sphere: "A sphere approximated by a latitude-longitude mesh.",
+  cylinder: "A cylindrical mesh with two flat polygonal caps.",
+  torus: "A ring-shaped surface approximated by a closed mesh.",
+  klein: "A non-orientable surface shown as a self-intersecting 3D immersion.",
+  tesseract: "A 4D hypercube projected into 3D, with eight cubic cells."
+};
 let currentGeometry = geometries[shapeSelect.value];
 
 function updateSelectedGeometry() {
@@ -59,8 +95,9 @@ function updateSelectedGeometry() {
   currentGeometry = geometries[shapeSelect.value];
   kleinControls.hidden = shapeSelect.value !== "klein";
   fourDControls.hidden = currentGeometry.dimensions !== 4;
-  geometryCount.textContent = `${currentGeometry.vertices.length} vertices / ${currentGeometry.edges.length} edges`;
+  geometryCount.textContent = `${currentGeometry.vertices.length} vertices / ${currentGeometry.edges.length} edges / ${currentGeometry.faces.length} faces`;
   if (currentGeometry.cells) geometryCount.textContent += ` / ${currentGeometry.cells.length} cells`;
+  geometryDescription.textContent = geometryDescriptions[shapeSelect.value];
 }
 
 function getRenderGeometry(geometry) {
@@ -103,12 +140,14 @@ function initialize4DControls() {
     checkbox.addEventListener("change", () => {
       if (checkbox.checked) activePlanes4D.add(plane);
       else activePlanes4D.delete(plane);
+      stopMomentum();
       pauseIdleRotation();
     });
     slider.addEventListener("input", () => {
       angles4D[plane] = Number(slider.value) * Math.PI / 180;
       if (activePointer !== null) activePointer.anchor = null;
       update4DControls();
+      stopMomentum();
       pauseIdleRotation();
     });
   }
@@ -116,17 +155,22 @@ function initialize4DControls() {
     projectionDistance4D = Number(fourDDistance.value);
     fourDDistanceValue.value = projectionDistance4D.toFixed(1);
     if (activePointer !== null) activePointer.anchor = null;
+    stopMomentum();
     pauseIdleRotation();
   });
   update4DControls();
 }
 
 function rotateAroundAxis(axis, angle) {
+  rotateAroundVector(axis === "x" ? 1 : 0, axis === "y" ? 1 : 0, axis === "z" ? 1 : 0, angle);
+}
+
+function rotateAroundVector(axisX, axisY, axisZ, angle) {
   const sine = Math.sin(angle / 2);
   const cosine = Math.cos(angle / 2);
-  const dx = axis === "x" ? sine : 0;
-  const dy = axis === "y" ? sine : 0;
-  const dz = axis === "z" ? sine : 0;
+  const dx = axisX * sine;
+  const dy = axisY * sine;
+  const dz = axisZ * sine;
   const { x, y, z, w } = rotation;
 
   // Pre-multiply the orientation quaternion to rotate around screen-aligned axes.
@@ -163,7 +207,7 @@ function rotateWithOrientation(vertex, orientation) {
 function projectVertex(vertex) {
   // The camera is farther away than the geometry's bounding sphere.
   const focalLength = Math.min(canvasWidth, canvasHeight) * 1.05 * zoomPercent / 100;
-  const scale = focalLength / (cameraDistance - vertex.z);
+  const scale = focalLength / (orthographicView ? cameraDistance : cameraDistance - vertex.z);
   return {
     x: canvasWidth / 2 + vertex.x * scale,
     y: canvasHeight / 2 + vertex.y * scale
@@ -171,11 +215,12 @@ function projectVertex(vertex) {
 }
 
 function drawSurfaces(vertices, faces, geometry) {
+  const opacity = (100 - Number(transparencySlider.value)) / 100;
   let polygons;
   if (geometry.surfaceTree) {
-    const camera = rotateWithOrientation({ x: 0, y: 0, z: cameraDistance },
+    const camera = rotateWithOrientation({ x: 0, y: 0, z: orthographicView ? 1 : cameraDistance },
       { x: -rotation.x, y: -rotation.y, z: -rotation.z, w: rotation.w });
-    polygons = orderSurfacePolygons(geometry.surfaceTree, camera).map(({ points, index }) => ({
+    polygons = orderSurfacePolygons(geometry.surfaceTree, camera, orthographicView).map(({ points, index }) => ({
       points: points.map((point) => projectVertex(rotateVertex(point))),
       index
     }));
@@ -197,7 +242,7 @@ function drawSurfaces(vertices, faces, geometry) {
       context.lineTo(vertex.x, vertex.y);
     }
     context.closePath();
-    context.fillStyle = `hsla(${(index * 137.508 + 25) % 360}, 65%, 62%, 0.4)`;
+    context.fillStyle = `hsla(${(index * 137.508 + 25) % 360}, 65%, 62%, ${opacity})`;
     context.fill();
   }
 }
@@ -236,12 +281,12 @@ function drawGeometry(geometry) {
     const depth = radius > 0 ? Math.max(0, Math.min(1, (transformed.z / radius + 1) / 2)) : 0.5;
     return { ...projectVertex(transformed), z: transformed.z, opacity: 0.3 + 0.7 * depth };
   });
-  if (showSurfaces) {
+  if (showSurfaces && Number(transparencySlider.value) < 100) {
     if (geometry.surfaceOrdering === "bsp" && !geometry.surfaceTree) geometry.surfaceTree = buildSurfaceTree(geometry);
     drawSurfaces(projectedVertices, geometry.faces || [], geometry);
   }
-  drawEdges(projectedVertices, geometry.edges);
-  drawVertices(projectedVertices);
+  if (edgesCheckbox.checked) drawEdges(projectedVertices, geometry.edges);
+  if (verticesCheckbox.checked) drawVertices(projectedVertices);
 }
 
 function pickAnchor(geometry, pointerX, pointerY) {
@@ -249,12 +294,15 @@ function pickAnchor(geometry, pointerX, pointerY) {
   const projected = transformed.map(projectVertex);
   let closestVertex = null;
   let closestDistance = 12;
+  let closestDepth = -Infinity;
   for (let index = 0; index < projected.length; index++) {
     const point = projected[index];
     const distance = Math.hypot(point.x - pointerX, point.y - pointerY);
-    if (distance < closestDistance) {
+    if (distance < closestDistance - 1e-8 ||
+        (closestVertex !== null && Math.abs(distance - closestDistance) <= 1e-8 && transformed[index].z > closestDepth)) {
       closestDistance = distance;
       closestVertex = geometry.vertices[index];
+      closestDepth = transformed[index].z;
     }
   }
   if (closestVertex !== null) return { ...closestVertex };
@@ -272,10 +320,13 @@ function pickAnchor(geometry, pointerX, pointerY) {
       const weights = [u, v, 1 - u - v];
       if (weights.some((weight) => weight < -1e-8)) continue;
 
-      // Perspective-correct barycentric weights locate the hit in object space.
-      const corrected = weights.map((weight, index) => weight / (cameraDistance - transformed[indices[index]].z));
+      // Orthographic screen weights are linear; perspective weights require depth correction.
+      const corrected = orthographicView ? weights :
+        weights.map((weight, index) => weight / (cameraDistance - transformed[indices[index]].z));
       const total = corrected.reduce((sum, weight) => sum + weight, 0);
-      const depth = cameraDistance - 1 / total;
+      const depth = orthographicView
+        ? indices.reduce((sum, index, corner) => sum + corrected[corner] * transformed[index].z, 0) / total
+        : cameraDistance - 1 / total;
       if (depth <= nearestDepth) continue;
       nearestDepth = depth;
       anchor = { x: 0, y: 0, z: 0 };
@@ -318,14 +369,28 @@ function resizeCanvas() {
 }
 
 function handlePointerInteractions() {
+  document.addEventListener("pointerdown", (event) => {
+    if (viewerMenu.open && !viewerMenu.contains(event.target)) viewerMenu.open = false;
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && viewerMenu.open && viewerMenu.contains(document.activeElement)) {
+      viewerMenu.open = false;
+      viewerMenu.querySelector("summary").focus();
+    }
+  });
   canvas.addEventListener("pointerdown", (event) => {
     if (activePointer !== null || event.button !== 0) return;
     event.preventDefault();
+    stopMomentum();
     const bounds = canvas.getBoundingClientRect();
     activePointer = {
       id: event.pointerId,
       x: event.clientX,
       y: event.clientY,
+      lastEventTime: performance.now(),
+      lastMovementTime: null,
+      samples: [],
+      rolling: event.shiftKey || rollMode,
       anchor: pickAnchor(getRenderGeometry(currentGeometry), event.clientX - bounds.left, event.clientY - bounds.top)
     };
     canvas.setPointerCapture(event.pointerId);
@@ -335,26 +400,61 @@ function handlePointerInteractions() {
     if (activePointer === null || event.pointerId !== activePointer.id) return;
     const deltaX = event.clientX - activePointer.x;
     const deltaY = event.clientY - activePointer.y;
-    if (event.shiftKey || rollMode) {
-      rotateAroundAxis("z", deltaX * dragSensitivity);
+    const now = performance.now();
+    const rolling = event.shiftKey || rollMode;
+    if (rolling !== activePointer.rolling) {
+      activePointer.samples = [];
+      activePointer.lastMovementTime = null;
+      activePointer.rolling = rolling;
+    }
+    const delta = rolling
+      ? { x: 0, y: 0, z: deltaX * dragSensitivity }
+      : { x: -deltaY * dragSensitivity, y: deltaX * dragSensitivity, z: 0 };
+    if (rolling) {
+      rotateAroundAxis("z", delta.z);
     } else {
-      rotateAroundAxis("y", deltaX * dragSensitivity);
-      rotateAroundAxis("x", -deltaY * dragSensitivity);
+      rotateAroundAxis("y", delta.y);
+      rotateAroundAxis("x", delta.x);
+    }
+    if (delta.x !== 0 || delta.y !== 0 || delta.z !== 0) {
+      activePointer.samples.push({
+        ...delta,
+        start: Math.max(activePointer.lastEventTime, now - velocitySampleWindow),
+        time: now
+      });
+      activePointer.samples = activePointer.samples.filter((sample) => sample.time >= now - velocitySampleWindow);
+      activePointer.lastMovementTime = now;
     }
     activePointer.x = event.clientX;
     activePointer.y = event.clientY;
+    activePointer.lastEventTime = now;
   });
 
-  function endInteraction(event) {
+  function endInteraction(event, allowMomentum) {
     if (activePointer !== null && event.pointerId === activePointer.id) {
+      const now = performance.now();
+      const samples = activePointer.samples.filter((sample) => sample.time >= now - velocitySampleWindow);
+      if (allowMomentum && !reducedMotion.matches && samples.length > 0 &&
+          now - activePointer.lastMovementTime < velocitySampleWindow) {
+        const duration = Math.max(16, now - Math.max(samples[0].start, now - velocitySampleWindow)) / 1000;
+        for (const axis of ["x", "y", "z"]) {
+          angularVelocity[axis] = samples.reduce((sum, sample) => sum + sample[axis], 0) / duration;
+        }
+        const speed = Math.hypot(angularVelocity.x, angularVelocity.y, angularVelocity.z);
+        if (speed < minMomentumSpeed) stopMomentum();
+        else if (speed > maxMomentumSpeed) {
+          for (const axis of ["x", "y", "z"]) angularVelocity[axis] *= maxMomentumSpeed / speed;
+        }
+        momentumStartedAt = now;
+      }
       activePointer = null;
       pauseIdleRotation();
     }
   }
 
-  canvas.addEventListener("pointerup", endInteraction);
-  canvas.addEventListener("pointercancel", endInteraction);
-  canvas.addEventListener("lostpointercapture", endInteraction);
+  canvas.addEventListener("pointerup", (event) => endInteraction(event, true));
+  canvas.addEventListener("pointercancel", (event) => endInteraction(event, false));
+  canvas.addEventListener("lostpointercapture", (event) => endInteraction(event, false));
   canvas.addEventListener("dragstart", (event) => event.preventDefault());
 
   canvas.addEventListener("keydown", (event) => {
@@ -368,16 +468,34 @@ function handlePointerInteractions() {
       return;
     }
     event.preventDefault();
+    stopMomentum();
     pauseIdleRotation();
   });
 
   rollButton.addEventListener("click", () => {
     rollMode = !rollMode;
     rollButton.setAttribute("aria-pressed", String(rollMode));
+    stopMomentum();
+    pauseIdleRotation();
   });
   surfacesButton.addEventListener("click", () => {
     showSurfaces = !showSurfaces;
     surfacesButton.setAttribute("aria-pressed", String(showSurfaces));
+  });
+  orthographicButton.addEventListener("click", () => {
+    orthographicView = !orthographicView;
+    orthographicButton.setAttribute("aria-pressed", String(orthographicView));
+    orthographicButton.title = `Use ${orthographicView ? "perspective" : "orthographic"} 3D projection`;
+    projectionViewLabel.textContent = orthographicView ? "ORTHOGRAPHIC VIEW" : "PERSPECTIVE VIEW";
+    if (activePointer !== null) activePointer.anchor = null;
+  });
+  autoRotateButton.addEventListener("click", () => {
+    autoRotationEnabled = !autoRotationEnabled;
+    const action = autoRotationEnabled ? "Pause" : "Resume";
+    autoRotateButton.textContent = `${action.toUpperCase()} AUTO`;
+    autoRotateButton.setAttribute("aria-label", `${action} automatic rotation`);
+    autoRotateButton.title = `${action} automatic rotation`;
+    if (autoRotationEnabled) resumeRotationAt = performance.now();
   });
   function setZoom(percent) {
     zoomPercent = Math.max(50, Math.min(200, percent));
@@ -392,7 +510,15 @@ function handlePointerInteractions() {
   vertexSizeSelect.addEventListener("change", () => {
     vertexRadius = Number(vertexSizeSelect.value) / 2;
   });
+  frictionSlider.addEventListener("input", () => {
+    momentumFriction = Number(frictionSlider.value);
+    frictionValue.value = momentumFriction.toFixed(1);
+  });
+  transparencySlider.addEventListener("input", () => {
+    transparencyValue.value = `${transparencySlider.value}%`;
+  });
   resetButton.addEventListener("click", () => {
+    stopMomentum();
     resetRotation();
     if (currentGeometry.dimensions === 4) {
       for (const plane of rotationPlanes4D) angles4D[plane] = 0;
@@ -401,10 +527,12 @@ function handlePointerInteractions() {
     pauseIdleRotation();
   });
   shapeSelect.addEventListener("change", () => {
+    stopMomentum();
     updateSelectedGeometry();
     pauseIdleRotation();
   });
   kleinResolution.addEventListener("change", () => {
+    stopMomentum();
     const [longitudinal, radial] = kleinResolution.value.split(",").map(Number);
     geometries.klein = createKleinBottleGeometry(longitudinal, radial);
     updateSelectedGeometry();
@@ -413,7 +541,21 @@ function handlePointerInteractions() {
 }
 
 function animate(timestamp) {
-  if (lastFrameTime !== null && activePointer === null && !reducedMotion.matches) {
+  if (reducedMotion.matches) stopMomentum();
+  const speed = Math.hypot(angularVelocity.x, angularVelocity.y, angularVelocity.z);
+  if (lastFrameTime !== null && activePointer === null && speed > 0 && !reducedMotion.matches) {
+    const elapsed = Math.max(0, timestamp - Math.max(lastFrameTime, momentumStartedAt)) / 1000;
+    const duration = Math.min(elapsed, Math.log(speed / minMomentumSpeed) / momentumFriction);
+    // Integrate exponential damping so rotation does not depend on frame rate.
+    const damping = Math.exp(-momentumFriction * duration);
+    const angle = speed * (1 - damping) / momentumFriction;
+    rotateAroundVector(angularVelocity.x / speed, angularVelocity.y / speed, angularVelocity.z / speed, angle);
+    for (const axis of ["x", "y", "z"]) angularVelocity[axis] *= damping;
+    if (speed * damping <= minMomentumSpeed * (1 + 1e-12)) {
+      stopMomentum();
+      resumeRotationAt = timestamp - (elapsed - duration) * 1000 + idleResumeDelay;
+    }
+  } else if (lastFrameTime !== null && activePointer === null && autoRotationEnabled && !reducedMotion.matches) {
     const elapsed = Math.max(0, timestamp - Math.max(lastFrameTime, resumeRotationAt));
     rotateAroundAxis("y", idleRotationSpeed * Math.min(elapsed, 50) / 1000);
     if (currentGeometry.dimensions === 4) {
@@ -438,6 +580,14 @@ function initializeCanvas() {
   updateSelectedGeometry();
   resizeCanvas();
   window.addEventListener("resize", resizeCanvas);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      stopMomentum();
+      lastFrameTime = null;
+    } else {
+      pauseIdleRotation();
+    }
+  });
   if ("ResizeObserver" in window) {
     new ResizeObserver(resizeCanvas).observe(canvas);
   }

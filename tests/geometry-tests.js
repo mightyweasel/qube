@@ -220,7 +220,7 @@ test("Surface BSP splits intersections and conserves polygon area", () => {
   assert(polygons[0] !== reverse[0], "Ordering does not respond to the camera");
 });
 
-function checkSurfaceRayOrder(g) {
+function checkSurfaceRayOrder(g, orthographic = false) {
   const tree = buildSurfaceTree(g);
   const subtract = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
   const dot = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
@@ -237,17 +237,32 @@ function checkSurfaceRayOrder(g) {
     return t > 0 ? t : null;
   }
   let multiLayerRays = 0;
-  for (const camera of [{ x: 0, y: 0, z: 5 }, { x: 5, y: 0, z: 0 }, { x: 0, y: -5, z: 0 }]) {
-    const polygons = orderSurfacePolygons(tree, camera);
+  const cameras = [{ x: 0, y: 0, z: 5 }, { x: 5, y: 0, z: 0 }, { x: 0, y: -5, z: 0 }];
+  if (orthographic) cameras.push({ x: 3, y: 4, z: 5 });
+  for (const camera of cameras) {
+    const polygons = orderSurfacePolygons(tree, camera, orthographic);
+    const length = Math.hypot(camera.x, camera.y, camera.z);
+    const view = { x: camera.x / length, y: camera.y / length, z: camera.z / length };
+    const helper = Math.abs(view.z) > 0.9 ? { x: 0, y: 1, z: 0 } : { x: 0, y: 0, z: 1 };
+    const rightVector = cross(helper, view);
+    const rightLength = Math.hypot(rightVector.x, rightVector.y, rightVector.z);
+    const right = { x: rightVector.x / rightLength, y: rightVector.y / rightLength, z: rightVector.z / rightLength };
+    const up = cross(view, right);
     for (let x = -1; x <= 1; x += 0.13) {
       for (let y = -1; y <= 1; y += 0.17) {
-        const direction = subtract({ x, y, z: 0.07 }, camera);
+        const origin = orthographic ? {
+          x: camera.x + x * right.x + y * up.x,
+          y: camera.y + x * right.y + y * up.y,
+          z: camera.z + x * right.z + y * up.z
+        } : camera;
+        const direction = orthographic ? { x: -view.x, y: -view.y, z: -view.z }
+          : subtract({ x, y, z: 0.07 }, camera);
         let previous = Infinity;
         let hits = 0;
         for (const polygon of polygons) {
           let hit = null;
           for (let i = 1; i < polygon.points.length - 1; i++) {
-            const t = rayHit(camera, direction, polygon.points[0], polygon.points[i], polygon.points[i + 1]);
+            const t = rayHit(origin, direction, polygon.points[0], polygon.points[i], polygon.points[i + 1]);
             if (t !== null) hit = t;
           }
           if (hit !== null) {
@@ -272,6 +287,15 @@ test("Projected tesseract faces have correct intersection order at multiple 4D a
   for (const angles of [zeroAngles(), { xy: 0.3, xz: -0.5, xw: 1.1, yz: 0.8, yw: -1.7, zw: 2.2 }]) {
     const geometry = project4DGeometry(createTesseractGeometry(), angles, 4);
     assert(checkSurfaceRayOrder(geometry) > 0, "No overlapping tesseract faces tested");
+  }
+});
+
+test("Orthographic rays correctly order intersecting Klein and tesseract surfaces", () => {
+  const klein = createKleinBottleGeometry(24, 12);
+  assert(checkSurfaceRayOrder(klein, true) > 0, "No overlapping Klein faces tested");
+  for (const angles of [zeroAngles(), { xy: 0.3, xz: -0.5, xw: 1.1, yz: 0.8, yw: -1.7, zw: 2.2 }]) {
+    const geometry = project4DGeometry(createTesseractGeometry(), angles, 4);
+    assert(checkSurfaceRayOrder(geometry, true) > 0, "No overlapping tesseract faces tested");
   }
 });
 
