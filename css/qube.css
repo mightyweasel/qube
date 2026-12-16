@@ -97,9 +97,9 @@ h1 {
 }
 h1 em { color: #c5ee95; font-family: Georgia, serif; font-weight: 400; }
 .intro-copy { margin: 6px 0 0; color: #929ba0; font-size: 13px; }
-.geometry-label { display: grid; gap: 8px; padding-bottom: 3px; color: #707b7e; text-align: right; }
+.geometry-label { display: grid; gap: 4px; max-width: 42%; padding-bottom: 3px; color: #707b7e; text-align: right; line-height: 1.4; }
 .geometry-label strong { color: #c5cdca; font-weight: 400; letter-spacing: .02em; }
-.geometry-label i { padding: 0 4px; color: #62706b; font-style: normal; }
+#geometry-description { color: #9da5a9; font-weight: 400; letter-spacing: .02em; }
 
 .viewer {
   position: relative;
@@ -152,32 +152,29 @@ canvas:focus-visible { outline: 2px solid #c5ee95; outline-offset: -4px; }
 .viewer-top > span { padding-top: 13px; }
 .viewer-dot { width: 5px; height: 5px; margin-right: 7px; }
 .shape-picker { display: flex; align-items: center; gap: 8px; margin-left: auto; pointer-events: auto; }
-.shape-picker select {
+.shape-picker select, .viewer-menu summary {
   min-height: 36px;
-  padding: 0 8px;
+  padding: 0 32px 0 12px;
   border: 1px solid #405049;
-  background: #15201e;
+  background-color: #15201e;
+  background-image: linear-gradient(45deg, transparent 50%, #c5ee95 50%), linear-gradient(135deg, #c5ee95 50%, transparent 50%);
+  background-position: calc(100% - 13px) 50%, calc(100% - 9px) 50%;
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
   color: #e8f4dc;
   font-size: 10px;
   letter-spacing: .08em;
   cursor: pointer;
 }
+.shape-picker select { appearance: none; }
 .shape-picker select:focus-visible { outline: 2px solid #c5ee95; outline-offset: 3px; }
 .viewer-menu { pointer-events: auto; }
 .viewer-menu summary {
-  min-height: 36px;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 0 12px;
-  border: 1px solid #405049;
-  background: #15201e;
-  color: #bdc9c0;
-  cursor: pointer;
   list-style: none;
 }
 .viewer-menu summary::-webkit-details-marker { display: none; }
-.viewer-menu summary span { color: #c5ee95; font-size: 16px; }
 .viewer-menu[open] summary { border-color: #c5ee95; color: #e8f4dc; }
 .viewer-menu summary:focus-visible { outline: 2px solid #c5ee95; outline-offset: 3px; }
 .controls-panel {
@@ -254,6 +251,11 @@ canvas:focus-visible { outline: 2px solid #c5ee95; outline-offset: -4px; }
 .geometry-controls :focus-visible { outline: 2px solid #c5ee95; outline-offset: 3px; }
 .geometry-controls input { accent-color: #c5ee95; }
 .geometry-controls input[type="range"] { width: 120px; min-width: 0; }
+.display-toggles { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px 20px; }
+.display-toggles label { min-height: 28px; cursor: pointer; }
+.range-control { flex-basis: 100%; min-width: 0; display: grid; gap: 8px; }
+.range-control-slider { min-width: 0; display: flex; align-items: center; gap: 8px; }
+.range-control-slider input[type="range"] { flex: 1; }
 .plane-controls { width: 100%; min-width: 0; margin: 0; padding: 12px; border: 1px solid #303a39; }
 .plane-controls legend { padding: 0 6px; line-height: 1.5; }
 #rotation-planes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 12px 20px; }
@@ -267,19 +269,23 @@ canvas:focus-visible { outline: 2px solid #c5ee95; outline-offset: -4px; }
   .app { width: calc(100% - 36px); }
   .topbar { min-height: 50px; }
   .topbar-label { font-size: 9px; }
-  .intro { padding: 10px 0; }
-  .geometry-label { display: none; }
+  .intro { flex-direction: column; align-items: flex-start; gap: 8px; padding: 10px 0; }
+  .geometry-label { max-width: 100%; gap: 3px; padding: 0; text-align: left; }
+  .geometry-label > span:first-child { display: none; }
   .viewer-top, .viewer-bottom { right: 15px; left: 15px; }
+  .viewer-top { flex-wrap: nowrap; }
+  .viewer-top > span { display: none; }
+  .shape-picker, .shape-picker select { min-width: 0; }
+  .shape-picker select { max-width: 100%; }
+  .viewer-menu { flex-shrink: 0; }
   .viewer-bottom { bottom: 14px; flex-wrap: wrap; }
   .hint-detail { display: none; }
   .footer { font-size: 8px; }
 }
 
 @media (max-width: 360px) {
-  .viewer-top > span { display: none; }
-  .viewer-top { flex-wrap: nowrap; column-gap: 6px; }
-  .shape-picker { min-width: 0; gap: 0; }
+  .viewer-top { column-gap: 6px; }
+  .shape-picker { gap: 0; }
   .shape-picker span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .shape-picker select { width: 120px; min-width: 0; max-width: 100%; }
-  .viewer-menu { flex-shrink: 0; }
+  .shape-picker select { width: 142px; }
 }

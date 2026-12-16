@@ -82,11 +82,13 @@ function buildSurfaceTree(geometry) {
   return build(polygons);
 }
 
-function orderSurfacePolygons(tree, camera) {
+function orderSurfacePolygons(tree, camera, orthographic = false) {
   const polygons = [];
   function visit(node) {
     if (node === null) return;
-    const distance = node.normal.x * camera.x + node.normal.y * camera.y + node.normal.z * camera.z - node.offset;
+    // Orthographic rays are parallel, so only the direction toward the viewer matters.
+    const distance = node.normal.x * camera.x + node.normal.y * camera.y + node.normal.z * camera.z -
+      (orthographic ? 0 : node.offset);
     visit(distance >= 0 ? node.back : node.front);
     polygons.push(...node.polygons);
     visit(distance >= 0 ? node.front : node.back);

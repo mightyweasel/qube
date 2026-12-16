@@ -27,15 +27,16 @@
         <h1 id="page-title">A different <em>perspective.</em></h1>
         <p class="intro-copy">A simple form, viewed from every angle.</p>
       </div>
-      <div class="geometry-label" aria-hidden="true">
+      <div class="geometry-label" aria-live="polite" aria-atomic="true">
         <span>THE GEOMETRY</span>
-        <strong id="geometry-count">8 vertices / 12 edges</strong>
+        <strong id="geometry-count">8 vertices / 12 edges / 6 faces</strong>
+        <span id="geometry-description">A regular solid with six square faces.</span>
       </div>
     </section>
 
     <section class="viewer" aria-label="Interactive geometry viewer">
       <div class="viewer-top">
-        <span aria-hidden="true"><span class="viewer-dot"></span> PERSPECTIVE VIEW</span>
+        <span aria-hidden="true"><span class="viewer-dot"></span> <span id="projection-view-label">PERSPECTIVE VIEW</span></span>
         <label class="shape-picker"><span>SHAPE</span>
           <select id="shape">
             <option value="cube">Cube</option>
@@ -48,20 +49,26 @@
           </select>
         </label>
         <details class="viewer-menu">
-          <summary>CONTROLS <span aria-hidden="true">⌄</span></summary>
+          <summary>CONTROLS</summary>
           <div class="controls-panel">
             <p class="controls-title">VIEW CONTROLS</p>
             <div class="viewer-actions">
-              <button id="surfaces" type="button" aria-pressed="false" title="Show or hide colored surfaces (60% transparent)">SURFACES</button>
+              <button id="surfaces" type="button" aria-pressed="false" title="Show or hide colored surfaces">SURFACES</button>
               <div class="zoom-controls" role="group" aria-label="Shape zoom">
                 <button id="zoom-out" type="button" aria-label="Zoom out" title="Zoom out">-</button>
                 <button id="zoom-reset" type="button" aria-label="Reset zoom, currently 100%" title="Reset zoom to 100%">100%</button>
                 <button id="zoom-in" type="button" aria-label="Zoom in" title="Zoom in">+</button>
               </div>
+              <button id="orthographic" type="button" aria-pressed="false" title="Use orthographic 3D projection">ORTHOGRAPHIC</button>
               <button id="roll-mode" type="button" aria-pressed="false" title="Drag horizontally to rotate around the Z axis">Z ROTATE <span>↗</span></button>
+              <button id="auto-rotate" type="button" aria-label="Pause automatic rotation" title="Pause automatic rotation">PAUSE AUTO</button>
               <button id="reset" type="button" title="Reset the shape orientation">RESET <span>↺</span></button>
             </div>
             <section class="geometry-controls" aria-label="Display settings">
+              <div class="display-toggles">
+                <label><input id="show-vertices" type="checkbox" checked> VERTICES</label>
+                <label><input id="show-edges" type="checkbox" checked> EDGES</label>
+              </div>
               <label>VERTEX SIZE
                 <select id="vertex-size">
                   <option value="7" selected>Large (7px)</option>
@@ -69,6 +76,24 @@
                   <option value="2">Small (2px)</option>
                 </select>
               </label>
+              <div class="range-control">
+                <label for="surface-transparency">SURFACE TRANSPARENCY</label>
+                <div class="range-control-slider">
+                  <input id="surface-transparency" type="range" min="0" max="100" step="5" value="60" aria-describedby="surface-transparency-help">
+                  <output id="surface-transparency-value" for="surface-transparency" aria-hidden="true">60%</output>
+                </div>
+                <span id="surface-transparency-help" class="control-note">0% opaque / 100% invisible.</span>
+              </div>
+              <div class="range-control">
+                <label for="friction">FRICTION</label>
+                <div class="range-control-slider">
+                  <span aria-hidden="true">LOW</span>
+                  <input id="friction" type="range" min="0.5" max="8" step="0.1" value="3" aria-describedby="friction-help">
+                  <span aria-hidden="true">HIGH</span>
+                  <output id="friction-value" for="friction" aria-hidden="true">3.0</output>
+                </div>
+                <span id="friction-help" class="control-note">Controls how quickly drag momentum slows down.</span>
+              </div>
             </section>
             <section id="klein-controls" class="geometry-controls" aria-label="Klein bottle settings" hidden>
               <label>MESH
@@ -89,7 +114,7 @@
                 <input id="four-d-distance" type="range" min="3" max="8" step="0.1" value="4">
                 <output id="four-d-distance-value" for="four-d-distance">4.0</output>
               </label>
-              <p class="control-note">Checked planes animate together. Dragging pauses animation. Reset restores 3D and 4D angles.</p>
+              <p class="control-note">Checked planes animate together when automatic rotation is enabled. Dragging pauses animation. W distance controls 4D perspective independently of the 3D view. Reset restores 3D and 4D angles.</p>
             </section>
           </div>
         </details>
