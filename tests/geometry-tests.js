@@ -27,6 +27,70 @@ const zeroAngles = () => Object.fromEntries(rotationPlanes4D.map((plane) => [pla
 const length4D = (v) => Math.hypot(v.x, v.y, v.z, v.w);
 const distance4D = (a, b) => length4D({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z, w: a.w - b.w });
 
+test("Maxillary molar is a closed connected mesh with four cusps and three roots", () => {
+  const g = createMaxillaryMolarGeometry();
+  assert(g.vertices.every((vertex) => [vertex.x, vertex.y, vertex.z].every(Number.isFinite)),
+    "Non-finite molar coordinates");
+  const edges = new Set(g.edges.map(([a, b]) => edgeKey(a, b)));
+  assert(edges.size === g.edges.length, "Duplicate molar edges");
+  const incidence = new Map();
+  const adjacency = Array.from({ length: g.vertices.length }, () => []);
+  for (const [a, b] of g.edges) {
+    assert(a !== b && g.vertices[a] && g.vertices[b], "Invalid molar edge");
+    adjacency[a].push(b);
+    adjacency[b].push(a);
+  }
+  for (const face of g.faces) {
+    assert(new Set(face).size === face.length && face.every((index) => g.vertices[index]), "Invalid molar face");
+    for (let i = 0; i < face.length; i++) {
+      const a = face[i], b = face[(i + 1) % face.length];
+      const key = edgeKey(a, b);
+      assert(edges.has(key), "Molar face boundary is missing from wireframe");
+      if (!incidence.has(key)) incidence.set(key, []);
+      incidence.get(key).push(a < b ? 1 : -1);
+    }
+    for (let i = 1; i < face.length - 1; i++) {
+      const a = g.vertices[face[0]], b = g.vertices[face[i]], c = g.vertices[face[i + 1]];
+      const u = { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z };
+      const v = { x: c.x - a.x, y: c.y - a.y, z: c.z - a.z };
+      assert(Math.hypot(u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x) > 1e-8,
+        "Degenerate molar triangle");
+    }
+  }
+  assert(incidence.size === edges.size && [...incidence.values()].every((directions) =>
+    directions.length === 2 && directions[0] !== directions[1]), "Molar surface has an open or inconsistent seam");
+  assert(g.vertices.length - g.edges.length + g.faces.length === 2, "Unexpected molar surface topology");
+  const visit = (start, allowed, visited) => {
+    const queue = [start];
+    visited.add(start);
+    for (let i = 0; i < queue.length; i++) {
+      for (const next of adjacency[queue[i]]) {
+        if (allowed(next) && !visited.has(next)) { visited.add(next); queue.push(next); }
+      }
+    }
+    return queue;
+  };
+  assert(visit(0, () => true, new Set()).length === g.vertices.length, "Molar surface is disconnected");
+  const visited = new Set();
+  const roots = [];
+  for (let index = 0; index < g.vertices.length; index++) {
+    if (g.vertices[index].y > 0.9 && !visited.has(index)) {
+      roots.push(visit(index, (next) => g.vertices[next].y > 0.9, visited));
+    }
+  }
+  assert(roots.length === 3, "Molar does not separate into three roots");
+  const tips = roots.map((root) => root.map((index) => g.vertices[index]).reduce((a, b) => a.y > b.y ? a : b));
+  assert(tips.filter((tip) => tip.z < 0).length === 2 && tips.filter((tip) => tip.z > 0).length === 1,
+    "Roots do not form the two-buccal, one-palatal arrangement");
+  assert(tips.find((tip) => tip.z > 0).y > Math.max(...tips.filter((tip) => tip.z < 0).map((tip) => tip.y)),
+    "The palatal root is not the longest");
+  const highest = Math.min(...g.vertices.map((vertex) => vertex.y));
+  assert(g.vertices.filter((vertex) => Math.abs(vertex.y - highest) < 1e-9).length === 4,
+    "Crown does not have four raised cusps");
+  assert(Math.max(...g.vertices.map((vertex) => Math.hypot(vertex.x, vertex.y, vertex.z))) < 2,
+    "Molar exceeds the viewing bounds");
+});
+
 test("Klein meshes are closed, connected and non-orientable at each resolution", () => {
   for (const [rings, segments] of [[24, 12], [32, 12], [48, 16], [31, 13]]) {
     const g = createKleinBottleGeometry(rings, segments);
