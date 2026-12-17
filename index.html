@@ -44,6 +44,7 @@
             <option value="sphere">Sphere</option>
             <option value="cylinder">Cylinder</option>
             <option value="torus">Torus</option>
+            <option value="molar">Maxillary molar</option>
             <option value="klein">Klein bottle</option>
             <option value="tesseract">Tesseract (4D)</option>
           </select>
@@ -60,6 +61,7 @@
                 <button id="zoom-in" type="button" aria-label="Zoom in" title="Zoom in">+</button>
               </div>
               <button id="orthographic" type="button" aria-pressed="false" title="Use orthographic 3D projection">ORTHOGRAPHIC</button>
+              <button id="anaglyph" type="button" aria-pressed="false" aria-controls="anaglyph-controls" title="Enable red/cyan stereoscopic viewing">ANAGLYPH 3D</button>
               <button id="roll-mode" type="button" aria-pressed="false" title="Drag horizontally to rotate around the Z axis">Z ROTATE <span>↗</span></button>
               <button id="auto-rotate" type="button" aria-label="Pause automatic rotation" title="Pause automatic rotation">PAUSE AUTO</button>
               <button id="reset" type="button" title="Reset the shape orientation">RESET <span>↺</span></button>
@@ -94,6 +96,24 @@
                 </div>
                 <span id="friction-help" class="control-note">Controls how quickly drag momentum slows down.</span>
               </div>
+            </section>
+            <section id="anaglyph-controls" class="geometry-controls" aria-label="Anaglyph 3D settings" hidden>
+              <div class="range-control">
+                <label for="eye-separation">EYE SEPARATION</label>
+                <div class="range-control-slider">
+                  <input id="eye-separation" type="range" min="0" max="0.8" step="0.05" value="0.3">
+                  <output id="eye-separation-value" for="eye-separation">0.30</output>
+                </div>
+              </div>
+              <div class="range-control">
+                <label for="convergence-distance">CONVERGENCE DISTANCE</label>
+                <div class="range-control-slider">
+                  <input id="convergence-distance" type="range" min="3" max="7" step="0.1" value="5" aria-describedby="convergence-help">
+                  <output id="convergence-distance-value" for="convergence-distance">5.0</output>
+                </div>
+                <span id="convergence-help" class="control-note">Distance from the eyes to the zero-parallax plane.</span>
+              </div>
+              <p class="control-note">Use red/cyan glasses with red over the left eye.</p>
             </section>
             <section id="klein-controls" class="geometry-controls" aria-label="Klein bottle settings" hidden>
               <label>MESH

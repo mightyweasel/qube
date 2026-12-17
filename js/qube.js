@@ -7,6 +7,12 @@ const autoRotateButton = document.getElementById("auto-rotate");
 const resetButton = document.getElementById("reset");
 const surfacesButton = document.getElementById("surfaces");
 const orthographicButton = document.getElementById("orthographic");
+const anaglyphButton = document.getElementById("anaglyph");
+const anaglyphControls = document.getElementById("anaglyph-controls");
+const eyeSeparationSlider = document.getElementById("eye-separation");
+const eyeSeparationValue = document.getElementById("eye-separation-value");
+const convergenceSlider = document.getElementById("convergence-distance");
+const convergenceValue = document.getElementById("convergence-distance-value");
 const projectionViewLabel = document.getElementById("projection-view-label");
 const zoomInButton = document.getElementById("zoom-in");
 const zoomOutButton = document.getElementById("zoom-out");
@@ -56,6 +62,12 @@ let rollMode = false;
 let autoRotationEnabled = true;
 let showSurfaces = false;
 let orthographicView = false;
+let anaglyphEnabled = false;
+let eyeSeparation = Number(eyeSeparationSlider.value);
+let convergenceDistance = Number(convergenceSlider.value);
+let stereoBuffers = null;
+eyeSeparationValue.value = eyeSeparation.toFixed(2);
+convergenceValue.value = convergenceDistance.toFixed(1);
 let zoomPercent = 100;
 let resumeRotationAt = 0;
 let lastFrameTime = null;
@@ -110,6 +122,7 @@ const geometries = {
   sphere: createSphereGeometry(6, 12),
   cylinder: createCylinderGeometry(12),
   torus: createTorusGeometry(16, 8),
+  molar: createMaxillaryMolarGeometry(),
   klein: createKleinBottleGeometry(...kleinResolution.value.split(",").map(Number)),
   tesseract: createTesseractGeometry()
 };
@@ -119,10 +132,12 @@ const geometryDescriptions = {
   sphere: "A sphere approximated by a latitude-longitude mesh.",
   cylinder: "A cylindrical mesh with two flat polygonal caps.",
   torus: "A ring-shaped surface approximated by a closed mesh.",
+  molar: "A stylized upper molar with four cusps and three roots.",
   klein: "A non-orientable surface shown as a self-intersecting 3D immersion.",
   tesseract: "A 4D hypercube projected into 3D, with eight cubic cells."
 };
 let currentGeometry = geometries[shapeSelect.value];
+let cached4DProjection = null;
 
 function updateSelectedGeometry() {
   if (activePointer !== null) activePointer.anchor = null;
@@ -135,7 +150,18 @@ function updateSelectedGeometry() {
 }
 
 function getRenderGeometry(geometry) {
-  return geometry.dimensions === 4 ? project4DGeometry(geometry, angles4D, projectionDistance4D) : geometry;
+  if (geometry.dimensions !== 4) return geometry;
+  if (cached4DProjection === null || cached4DProjection.source !== geometry ||
+      cached4DProjection.distance !== projectionDistance4D ||
+      rotationPlanes4D.some((plane) => cached4DProjection.angles[plane] !== angles4D[plane])) {
+    cached4DProjection = {
+      source: geometry,
+      distance: projectionDistance4D,
+      angles: { ...angles4D },
+      geometry: project4DGeometry(geometry, angles4D, projectionDistance4D)
+    };
+  }
+  return cached4DProjection.geometry;
 }
 
 function update4DControls() {
@@ -241,105 +267,120 @@ function rotateWithOrientation(vertex, orientation) {
   };
 }
 
-function projectVertex(vertex) {
+function projectVertex(vertex, eyeOffset = 0) {
   // The camera is farther away than the geometry's bounding sphere.
   const focalLength = Math.min(canvasWidth, canvasHeight) * 1.05 * zoomPercent / 100;
   const scale = focalLength / (orthographicView ? cameraDistance : cameraDistance - vertex.z);
+  // Parallel off-axis eyes coincide at the convergence plane; orthographic rays are sheared.
+  const parallax = orthographicView
+    ? scale * eyeOffset * (cameraDistance - convergenceDistance - vertex.z) / convergenceDistance
+    : focalLength * eyeOffset * (1 / convergenceDistance - 1 / (cameraDistance - vertex.z));
   return {
-    x: canvasWidth / 2 + vertex.x * scale,
+    x: canvasWidth / 2 + vertex.x * scale + parallax,
     y: canvasHeight / 2 + vertex.y * scale
   };
 }
 
-function drawSurfaces(vertices, faces, geometry) {
+function drawSurfaces(vertices, faces, geometry, target = context, eyeOffset = 0) {
   const opacity = (100 - Number(transparencySlider.value)) / 100;
   let polygons;
   if (geometry.surfaceTree) {
-    const camera = rotateWithOrientation({ x: 0, y: 0, z: orthographicView ? 1 : cameraDistance },
+    const camera = rotateWithOrientation({
+      x: orthographicView ? eyeOffset / convergenceDistance : eyeOffset,
+      y: 0,
+      z: orthographicView ? 1 : cameraDistance
+    },
       { x: -rotation.x, y: -rotation.y, z: -rotation.z, w: rotation.w });
     polygons = orderSurfacePolygons(geometry.surfaceTree, camera, orthographicView).map(({ points, index }) => ({
-      points: points.map((point) => projectVertex(rotateVertex(point))),
+      points: points.map((point) => projectVertex(rotateVertex(point), eyeOffset)),
       index
     }));
   } else {
     polygons = faces.map((indices, index) => ({
       points: indices.map((vertexIndex) => vertices[vertexIndex]),
       index,
-      depth: indices.reduce((sum, vertexIndex) => sum + vertices[vertexIndex].z, 0) / indices.length
+      depth: indices.reduce((sum, vertexIndex) => sum + vertices[vertexIndex].depth, 0) / indices.length
     })).sort((a, b) => a.depth - b.depth);
   }
 
   // Composite translucent faces from far to near; colors stay attached to faces.
   for (const { points, index } of polygons) {
-    context.beginPath();
+    target.beginPath();
     const first = points[0];
-    context.moveTo(first.x, first.y);
+    target.moveTo(first.x, first.y);
     for (let corner = 1; corner < points.length; corner++) {
       const vertex = points[corner];
-      context.lineTo(vertex.x, vertex.y);
+      target.lineTo(vertex.x, vertex.y);
     }
-    context.closePath();
-    context.fillStyle = `hsla(${(index * 137.508 + 25) % 360}, 65%, 62%, ${opacity})`;
-    context.fill();
+    target.closePath();
+    target.fillStyle = `hsla(${(index * 137.508 + 25) % 360}, 65%, 62%, ${opacity})`;
+    target.fill();
   }
 }
 
-function drawEdges(vertices, edges) {
-  context.lineWidth = 1;
+function drawEdges(vertices, edges, target = context) {
+  target.lineWidth = 1;
   for (const [start, end] of edges) {
     const a = vertices[start];
     const b = vertices[end];
-    const gradient = context.createLinearGradient(a.x, a.y, b.x, b.y);
+    const gradient = target.createLinearGradient(a.x, a.y, b.x, b.y);
     gradient.addColorStop(0, `rgba(181, 220, 184, ${0.67 * a.opacity})`);
     gradient.addColorStop(1, `rgba(181, 220, 184, ${0.67 * b.opacity})`);
-    context.strokeStyle = gradient;
-    context.beginPath();
-    context.moveTo(a.x, a.y);
-    context.lineTo(b.x, b.y);
-    context.stroke();
+    target.strokeStyle = gradient;
+    target.beginPath();
+    target.moveTo(a.x, a.y);
+    target.lineTo(b.x, b.y);
+    target.stroke();
   }
 }
 
-function drawVertices(vertices) {
+function drawVertices(vertices, target = context) {
   for (const vertex of vertices) {
-    context.fillStyle = `rgba(211, 245, 169, ${vertex.opacity})`;
-    context.beginPath();
-    context.arc(vertex.x, vertex.y, vertexRadius, 0, Math.PI * 2);
-    context.fill();
+    target.fillStyle = `rgba(211, 245, 169, ${vertex.opacity})`;
+    target.beginPath();
+    target.arc(vertex.x, vertex.y, vertexRadius, 0, Math.PI * 2);
+    target.fill();
   }
 }
 
-function drawGeometry(geometry) {
+function drawGeometry(geometry, target = context, eyeOffset = 0) {
   const radius = geometry.vertices.reduce((maximum, vertex) =>
     Math.max(maximum, Math.hypot(vertex.x, vertex.y, vertex.z)), 0);
   const projectedVertices = geometry.vertices.map((vertex) => {
     const transformed = rotateVertex(vertex);
     // A fixed object-space radius keeps depth fading stable during rotation.
     const depth = radius > 0 ? Math.max(0, Math.min(1, (transformed.z / radius + 1) / 2)) : 0.5;
-    return { ...projectVertex(transformed), z: transformed.z, opacity: 0.3 + 0.7 * depth };
+    return {
+      ...projectVertex(transformed, eyeOffset),
+      z: transformed.z,
+      depth: transformed.z + (orthographicView ? eyeOffset * transformed.x / convergenceDistance : 0),
+      opacity: 0.3 + 0.7 * depth
+    };
   });
   if (showSurfaces && Number(transparencySlider.value) < 100) {
     if (geometry.surfaceOrdering === "bsp" && !geometry.surfaceTree) geometry.surfaceTree = buildSurfaceTree(geometry);
-    drawSurfaces(projectedVertices, geometry.faces || [], geometry);
+    drawSurfaces(projectedVertices, geometry.faces || [], geometry, target, eyeOffset);
   }
-  if (edgesCheckbox.checked) drawEdges(projectedVertices, geometry.edges);
-  if (verticesCheckbox.checked) drawVertices(projectedVertices);
+  if (edgesCheckbox.checked) drawEdges(projectedVertices, geometry.edges, target);
+  if (verticesCheckbox.checked) drawVertices(projectedVertices, target);
+  return projectedVertices;
 }
 
-function pickAnchor(geometry, pointerX, pointerY) {
+function pickAnchor(geometry, pointerX, pointerY, eyeOffset = 0) {
   const transformed = geometry.vertices.map(rotateVertex);
-  const projected = transformed.map(projectVertex);
+  const projected = transformed.map((vertex) => projectVertex(vertex, eyeOffset));
   let closestVertex = null;
   let closestDistance = 12;
   let closestDepth = -Infinity;
   for (let index = 0; index < projected.length; index++) {
     const point = projected[index];
     const distance = Math.hypot(point.x - pointerX, point.y - pointerY);
+    const depth = transformed[index].z + (orthographicView ? eyeOffset * transformed[index].x / convergenceDistance : 0);
     if (distance < closestDistance - 1e-8 ||
-        (closestVertex !== null && Math.abs(distance - closestDistance) <= 1e-8 && transformed[index].z > closestDepth)) {
+        (closestVertex !== null && Math.abs(distance - closestDistance) <= 1e-8 && depth > closestDepth)) {
       closestDistance = distance;
       closestVertex = geometry.vertices[index];
-      closestDepth = transformed[index].z;
+      closestDepth = depth;
     }
   }
   if (closestVertex !== null) return { ...closestVertex };
@@ -362,7 +403,8 @@ function pickAnchor(geometry, pointerX, pointerY) {
         weights.map((weight, index) => weight / (cameraDistance - transformed[indices[index]].z));
       const total = corrected.reduce((sum, weight) => sum + weight, 0);
       const depth = orthographicView
-        ? indices.reduce((sum, index, corner) => sum + corrected[corner] * transformed[index].z, 0) / total
+        ? indices.reduce((sum, index, corner) => sum + corrected[corner] *
+          (transformed[index].z + eyeOffset * transformed[index].x / convergenceDistance), 0) / total
         : cameraDistance - 1 / total;
       if (depth <= nearestDepth) continue;
       nearestDepth = depth;
@@ -379,20 +421,119 @@ function pickAnchor(geometry, pointerX, pointerY) {
   return anchor;
 }
 
-function drawInteractionMarker() {
+function drawInteractionMarker(target = context, eyeOffset = 0) {
   if (activePointer === null || activePointer.anchor === null) return;
-  const point = projectVertex(rotateVertex(activePointer.anchor));
-  context.beginPath();
-  context.arc(point.x, point.y, 10, 0, Math.PI * 2);
-  context.fillStyle = "rgba(77, 166, 255, 0.2)";
-  context.fill();
-  context.beginPath();
-  context.arc(point.x, point.y, 5, 0, Math.PI * 2);
-  context.fillStyle = "#4da6ff";
-  context.fill();
-  context.lineWidth = 1;
-  context.strokeStyle = "#d6ecff";
-  context.stroke();
+  const point = projectVertex(rotateVertex(activePointer.anchor), eyeOffset);
+  target.beginPath();
+  target.arc(point.x, point.y, 10, 0, Math.PI * 2);
+  target.fillStyle = "rgba(77, 166, 255, 0.2)";
+  target.fill();
+  target.beginPath();
+  target.arc(point.x, point.y, 5, 0, Math.PI * 2);
+  target.fillStyle = "#4da6ff";
+  target.fill();
+  target.lineWidth = 1;
+  target.strokeStyle = "#d6ecff";
+  target.stroke();
+}
+
+function pickInteractionAnchor(geometry, pointerX, pointerY) {
+  if (!anaglyphEnabled) return pickAnchor(geometry, pointerX, pointerY);
+  let closest = null;
+  let closestDistance = Infinity;
+  for (const eyeOffset of [-eyeSeparation / 2, eyeSeparation / 2]) {
+    const anchor = pickAnchor(geometry, pointerX, pointerY, eyeOffset);
+    if (anchor === null) continue;
+    const point = projectVertex(rotateVertex(anchor), eyeOffset);
+    const distance = Math.hypot(point.x - pointerX, point.y - pointerY);
+    if (distance < closestDistance) {
+      closest = anchor;
+      closestDistance = distance;
+    }
+  }
+  return closest;
+}
+
+function getStereoBuffers() {
+  if (stereoBuffers === null) {
+    stereoBuffers = Array.from({ length: 2 }, () => {
+      const buffer = document.createElement("canvas");
+      return { canvas: buffer, context: buffer.getContext("2d", { willReadFrequently: true }) };
+    });
+  }
+  for (const buffer of stereoBuffers) {
+    const resized = buffer.canvas.width !== canvas.width || buffer.canvas.height !== canvas.height;
+    if (resized) {
+      buffer.canvas.width = canvas.width;
+      buffer.canvas.height = canvas.height;
+    }
+    if (resized || buffer.pixelRatio !== pixelRatio) {
+      buffer.context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+      buffer.pixelRatio = pixelRatio;
+    }
+  }
+  return stereoBuffers;
+}
+
+function composeAnaglyph(left, right) {
+  const leftPixels = left.data;
+  const rightPixels = right.data;
+  for (let index = 0; index < leftPixels.length; index += 4) {
+    const red = 0.299 * leftPixels[index] + 0.587 * leftPixels[index + 1] + 0.114 * leftPixels[index + 2];
+    const cyan = 0.299 * rightPixels[index] + 0.587 * rightPixels[index + 1] + 0.114 * rightPixels[index + 2];
+    leftPixels[index] = red;
+    leftPixels[index + 1] = cyan;
+    leftPixels[index + 2] = cyan;
+    leftPixels[index + 3] = 255;
+  }
+  return left;
+}
+
+function drawAnaglyph(geometry) {
+  if (canvas.width === 0 || canvas.height === 0) return;
+  const buffers = getStereoBuffers();
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  const include = (point) => {
+    minX = Math.min(minX, point.x);
+    minY = Math.min(minY, point.y);
+    maxX = Math.max(maxX, point.x);
+    maxY = Math.max(maxY, point.y);
+  };
+  for (let eye = 0; eye < buffers.length; eye++) {
+    const target = buffers[eye].context;
+    const eyeOffset = (eye === 0 ? -1 : 1) * eyeSeparation / 2;
+    target.save();
+    target.setTransform(1, 0, 0, 1, 0, 0);
+    target.fillStyle = "#000";
+    target.fillRect(0, 0, canvas.width, canvas.height);
+    target.restore();
+    for (const point of drawGeometry(geometry, target, eyeOffset)) include(point);
+    drawInteractionMarker(target, eyeOffset);
+    if (activePointer !== null && activePointer.anchor !== null) {
+      include(projectVertex(rotateVertex(activePointer.anchor), eyeOffset));
+    }
+  }
+  context.save();
+  context.setTransform(1, 0, 0, 1, 0, 0);
+  context.fillStyle = "#000";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.restore();
+
+  // All visible geometry lies within its projected vertices; include antialiasing and the marker.
+  const margin = Math.max(vertexRadius, activePointer !== null && activePointer.anchor !== null ? 11 : 1) + 2;
+  const leftEdge = Math.max(0, Math.floor((minX - margin) * pixelRatio));
+  const topEdge = Math.max(0, Math.floor((minY - margin) * pixelRatio));
+  const rightEdge = Math.min(canvas.width, Math.ceil((maxX + margin) * pixelRatio));
+  const bottomEdge = Math.min(canvas.height, Math.ceil((maxY + margin) * pixelRatio));
+  const width = rightEdge - leftEdge;
+  const height = bottomEdge - topEdge;
+  if (width <= 0 || height <= 0) return;
+  const left = buffers[0].context.getImageData(leftEdge, topEdge, width, height);
+  const right = buffers[1].context.getImageData(leftEdge, topEdge, width, height);
+  context.putImageData(composeAnaglyph(left, right), leftEdge, topEdge);
 }
 
 function resizeCanvas() {
@@ -435,7 +576,7 @@ function handlePointerInteractions() {
       lastMovementTime: null,
       samples: [],
       rolling: event.shiftKey || rollMode,
-      anchor: pickAnchor(getRenderGeometry(currentGeometry), event.clientX - bounds.left, event.clientY - bounds.top)
+      anchor: pickInteractionAnchor(getRenderGeometry(currentGeometry), event.clientX - bounds.left, event.clientY - bounds.top)
     };
     canvas.setPointerCapture(event.pointerId);
     requestFrame();
@@ -540,6 +681,23 @@ function handlePointerInteractions() {
     if (activePointer !== null) activePointer.anchor = null;
     requestFrame();
   });
+  anaglyphButton.addEventListener("click", () => {
+    anaglyphEnabled = !anaglyphEnabled;
+    anaglyphButton.setAttribute("aria-pressed", String(anaglyphEnabled));
+    anaglyphControls.hidden = !anaglyphEnabled;
+    if (!anaglyphEnabled) stereoBuffers = null;
+    requestFrame();
+  });
+  eyeSeparationSlider.addEventListener("input", () => {
+    eyeSeparation = Number(eyeSeparationSlider.value);
+    eyeSeparationValue.value = eyeSeparation.toFixed(2);
+    requestFrame();
+  });
+  convergenceSlider.addEventListener("input", () => {
+    convergenceDistance = Number(convergenceSlider.value);
+    convergenceValue.value = convergenceDistance.toFixed(1);
+    requestFrame();
+  });
   autoRotateButton.addEventListener("click", () => {
     autoRotationEnabled = !autoRotationEnabled;
     const action = autoRotationEnabled ? "Pause" : "Resume";
@@ -628,9 +786,14 @@ function animate(timestamp) {
   }
   lastFrameTime = timestamp;
   if ((window.devicePixelRatio || 1) !== pixelRatio) resizeCanvas();
-  context.clearRect(0, 0, canvasWidth, canvasHeight);
-  drawGeometry(getRenderGeometry(currentGeometry));
-  drawInteractionMarker();
+  const geometry = getRenderGeometry(currentGeometry);
+  if (anaglyphEnabled) {
+    drawAnaglyph(geometry);
+  } else {
+    context.clearRect(0, 0, canvasWidth, canvasHeight);
+    drawGeometry(geometry);
+    drawInteractionMarker();
+  }
   scheduleAnimation();
 }
 

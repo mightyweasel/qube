@@ -15,37 +15,47 @@
   <pre id="results">Running...</pre>
   <div style="position: absolute; left: -10000px">
     <canvas id="cube"></canvas>
+    <select id="shape">
+      <option value="cube">Cube</option><option value="pyramid">Pyramid</option>
+      <option value="sphere">Sphere</option><option value="cylinder">Cylinder</option>
+      <option value="torus">Torus</option><option value="molar">Maxillary molar</option><option value="klein">Klein</option>
+      <option value="tesseract">Tesseract</option>
+    </select>
+    <span id="geometry-count"></span>
+    <span id="geometry-description"></span>
+    <details class="viewer-menu"><summary>Controls</summary><div class="controls-panel">
     <button id="roll-mode"></button>
     <button id="auto-rotate" aria-label="Pause automatic rotation">PAUSE AUTO</button>
     <button id="reset"></button>
     <button id="surfaces"></button>
     <button id="orthographic" aria-pressed="false">ORTHOGRAPHIC</button>
+    <button id="anaglyph" aria-pressed="false">ANAGLYPH 3D</button>
+    <div id="anaglyph-controls" hidden>
+      <input id="eye-separation" type="range" min="0" max="0.8" step="0.05" value="0.3">
+      <output id="eye-separation-value"></output>
+      <input id="convergence-distance" type="range" min="3" max="7" step="0.1" value="5">
+      <output id="convergence-distance-value"></output>
+    </div>
     <span id="projection-view-label">PERSPECTIVE VIEW</span>
     <button id="zoom-in"></button>
     <button id="zoom-out"></button>
     <button id="zoom-reset"></button>
-    <select id="shape">
-      <option value="cube">Cube</option><option value="pyramid">Pyramid</option>
-      <option value="sphere">Sphere</option><option value="cylinder">Cylinder</option>
-      <option value="torus">Torus</option><option value="klein">Klein</option>
-      <option value="tesseract">Tesseract</option>
-    </select>
-    <details class="viewer-menu"><summary>Controls</summary><button type="button">Inside</button></details>
-    <span id="geometry-count"></span>
-    <span id="geometry-description"></span>
     <input id="show-vertices" type="checkbox" checked>
     <input id="show-edges" type="checkbox" checked>
     <input id="surface-transparency" type="range" min="0" max="100" step="5" value="60">
     <output id="surface-transparency-value"></output>
-    <select id="vertex-size"><option value="7">Large</option></select>
+    <select id="vertex-size"><option value="7">Large</option><option value="3.5">Medium</option><option value="2">Small</option></select>
     <input id="friction" type="range" min="0.5" max="8" step="0.1" value="3">
     <output id="friction-value"></output>
-    <div id="klein-controls"></div>
-    <select id="klein-resolution"><option value="32,12">Medium</option><option value="24,12">Coarse</option></select>
-    <div id="four-d-controls"></div>
-    <input id="four-d-distance" value="4">
-    <output id="four-d-distance-value"></output>
-    <div id="rotation-planes"></div>
+    <div id="klein-controls">
+      <select id="klein-resolution"><option value="32,12">Medium</option><option value="24,12">Coarse</option></select>
+    </div>
+    <div id="four-d-controls">
+      <input id="four-d-distance" type="range" min="3" max="8" step="0.1" value="4">
+      <output id="four-d-distance-value"></output>
+      <div id="rotation-planes"></div>
+    </div>
+    </div></details>
   </div>
 </body>
 </html>
